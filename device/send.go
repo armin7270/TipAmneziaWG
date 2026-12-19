@@ -104,6 +104,12 @@ func (peer *Peer) SendKeepalive() {
 }
 
 func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
+	// A stopped peer or a device that is not up sends nothing: timers and
+	// staged packets can still call this while the endpoint unloads, and
+	// every such send failed on the closed bind and flooded the log.
+	if !peer.isRunning.Load() || !peer.device.isUp() {
+		return net.ErrClosed
+	}
 	if !isRetry {
 		peer.timers.handshakeAttempts.Store(0)
 		peer.timers.maxHandshakeAttempts.Store(peer.device.maxHandshakeAttemps())
@@ -175,7 +181,7 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 
 	sendBuffer = append(sendBuffer, buf)
 	err = peer.SendBuffers(sendBuffer)
-	if err != nil {
+	if err != nil && !errors.Is(err, net.ErrClosed) {
 		peer.device.log.Errorf("%v - Failed to send handshake initiation: %v", peer, err)
 	}
 	peer.timersHandshakeInitiated()

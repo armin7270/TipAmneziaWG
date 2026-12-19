@@ -37,8 +37,10 @@ func (peer *Peer) NewTimer(expirationFunction func(*Peer, time.Duration)) *Timer
 			return
 		}
 		duration := timer.duration
-		timer.modifyingLock.Unlock()
+		// Clear under the lock: clearing after unlocking raced a Mod that
+		// re-armed the timer from another goroutine and silently lost it.
 		timer.duration = 0
+		timer.modifyingLock.Unlock()
 
 		expirationFunction(peer, duration)
 	})
@@ -78,6 +80,9 @@ func (peer *Peer) timersActive() bool {
 }
 
 func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	maxAttempts := peer.timers.maxHandshakeAttempts.Load()
 
 	if peer.timers.handshakeAttempts.Load() > maxAttempts {
@@ -110,6 +115,9 @@ func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
 }
 
 func expiredSendKeepalive(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	peer.SendKeepalive()
 	if peer.timers.needAnotherKeepalive.Load() {
 		peer.timers.needAnotherKeepalive.Store(false)
@@ -120,6 +128,9 @@ func expiredSendKeepalive(peer *Peer, d time.Duration) {
 }
 
 func expiredNewHandshake(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	peer.device.log.Verbosef("%s - Retrying handshake because we stopped hearing back after %d seconds", peer, int(d.Seconds()))
 	/* We clear the endpoint address src address, in case this is the cause of trouble. */
 	peer.markEndpointSrcForClearing()
@@ -132,7 +143,7 @@ func expiredZeroKeyMaterial(peer *Peer, d time.Duration) {
 }
 
 func expiredPersistentKeepalive(peer *Peer, d time.Duration) {
-	if !peer.persistentKeepaliveInterval.Load().IsZero() {
+	if peer.timersActive() && !peer.persistentKeepaliveInterval.Load().IsZero() {
 		peer.SendKeepalive()
 	}
 }
